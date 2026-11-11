@@ -5,7 +5,6 @@ target
 build/
 *.swp
 .cache/
-.vscode/
 tags
 *.o
 *.skel.h

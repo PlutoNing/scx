@@ -1,0 +1,58 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "scx_layered: build debug",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "build",
+        "--package",
+        "scx_layered",
+        "--bin",
+        "scx_layered"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "CARGO_TARGET_DIR": "${workspaceFolder}/target"
+        }
+      },
+      "problemMatcher": [
+        "$rustc"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "scx_layered: validate avgruntime config",
+      "type": "process",
+      "command": "${workspaceFolder}/target/debug/scx_layered",
+      "args": [
+        "--log-level",
+        "debug",
+        "--print-and-exit",
+        "f:scheds/rust/scx_layered/examples/avgruntime.json"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "RUST_BACKTRACE": "1"
+        }
+      },
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "scx_layered: build debug"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "scx_layered: show sched_ext state",
+      "type": "shell",
+      "command": "printf 'sched_ext state: '; cat /sys/kernel/sched_ext/state",
+      "problemMatcher": []
+    }
+  ]
+}

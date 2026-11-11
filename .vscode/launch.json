@@ -1,0 +1,63 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "scx_layered: 仅解析 avgruntime 配置",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/scx_layered",
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": true,
+      "args": [
+        "--log-level",
+        "debug",
+        // "--print-and-exit",
+        "f:scheds/rust/scx_layered/examples/avgruntime.json"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1",
+        "RUST_LOG": "debug"
+      },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "preLaunchTask": "scx_layered: build debug",
+      "preRunCommands": [
+        "breakpoint set --name 'scx_layered::clap_main_fn'",
+        "breakpoint set --name 'scx_layered::config::LayerSpec::parse'",
+        "breakpoint set --file main.rs --source-pattern-regexp 'opts.specs.iter'",
+        "breakpoint set --file main.rs --source-pattern-regexp 'layer_config.specs.iter_mut'"
+      ]
+    },
+    {
+      "name": "scx_layered: 初始化到 BPF load 前",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/scx_layered",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "--log-level",
+        "debug",
+        "f:scheds/rust/scx_layered/examples/avgruntime.json"
+      ],
+      "env": {
+        "RUST_BACKTRACE": "1",
+        "RUST_LOG": "debug"
+      },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "preLaunchTask": "scx_layered: build debug",
+      "preRunCommands": [
+        "breakpoint set --name 'scx_layered::clap_main_fn'",
+        "breakpoint set --name 'scx_layered::config::LayerSpec::parse'",
+        "breakpoint set --name 'scx_layered::verify_layer_specs'",
+        "breakpoint set --name 'scx_layered::Scheduler::init'",
+        "breakpoint set --name 'scx_layered::Scheduler::init_layers'",
+        "breakpoint set --file main.rs --source-pattern-regexp 'scx_ops_open'",
+        "breakpoint set --file main.rs --source-pattern-regexp 'rodata_data.as_mut'",
+        "breakpoint set --file main.rs --source-pattern-regexp 'scx_ops_load'"
+      ]
+    }
+  ]
+}
