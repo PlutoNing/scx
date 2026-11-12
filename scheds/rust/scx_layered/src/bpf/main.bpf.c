@@ -723,6 +723,19 @@ struct cached_cpus {
 	u64			seq;
 };
 
+/* 每任务 task_ctx
+存放在 BPF_MAP_TYPE_TASK_STORAGE：
+
+当前 layer_id
+是否需要重新匹配 refresh_layer
+上一次 CPU、LLC
+layer CPU mask 缓存和版本
+runtime EWMA
+duty cycle
+DSQ ID
+AvgRuntime 刷新序列
+动态成员过期时间
+任务实际归属于哪个 layer，最终记录在这里。 */
 struct task_ctx {
 	int			pid;
 	int			last_cpu;
@@ -2666,6 +2679,7 @@ static __always_inline bool try_consume_layer(u32 layer_id, struct cpu_ctx *cpuc
 
 		if (u > 0) {
 			struct llc_ctx *remote_llcc;
+			u64 *queued_runtime;
 			u32 remote_nid;
 
 			if (!(remote_llcc = lookup_llc_ctx(*llc_idp)))
@@ -2678,7 +2692,16 @@ static __always_inline bool try_consume_layer(u32 layer_id, struct cpu_ctx *cpuc
 				continue;
 			}
 
-			if (remote_llcc->queued_runtime[layer_id] < layer->xllc_mig_min_ns) {
+			/*
+			 * Keep the bounds check in the generated BPF instruction
+			 * stream. Older verifier backports can lose layer_id's bound
+			 * after it has crossed the lookup_layer() subprogram call.
+			 */
+			queued_runtime = MEMBER_VPTR(remote_llcc->queued_runtime, [layer_id]);
+			if (!queued_runtime)
+				return false;
+
+			if (*queued_runtime < layer->xllc_mig_min_ns) {
 				xllc_mig_skipped = true;
 				continue;
 			}
@@ -2913,9 +2936,15 @@ void BPF_STRUCT_OPS(layered_dispatch, s32 cpu, struct task_struct *prev)
 		 * CPU is in a grouped or confined layer or not assigned.
 		 */
 		struct layer *owner_layer = NULL;
+		u32 owner_layer_id = cpuc->layer_id;
 
-		if (cpuc->layer_id < MAX_LAYERS)
-			owner_layer = &layers[cpuc->layer_id];
+		/*
+		 * Older verifier backports may lose owner_layer_id's scalar bound
+		 * after spilling and reloading it. MEMBER_VPTR() emits an explicit
+		 * byte-offset bounds check which remains visible to those verifiers.
+		 */
+		if (owner_layer_id < MAX_LAYERS)
+			owner_layer = MEMBER_VPTR(layers, [owner_layer_id]);
 
 		/*
 		 * Grouped/open preempt layers first if there's no owner layer
@@ -4442,8 +4471,18 @@ u64 run_timer_cb(int key)
 	}
 }
 
-__weak int
-init_layer_cpumasks(int layer_id)
+/*  会先把 layer 的动态 cpumask 初始化成完整 cpuset
+如果 layer 没有 template cpuset，用户态把 cpuset[] 填成全 1，因此刚
+attach 时 layer 暂时可以覆盖完整允许范围。
+
+随后用户态第一个调度周期执行：Stats refresh
+→ 计算 layer CPU target
+→ unified_alloc
+→ 修改 Rust Layer.cpus
+→ 写 BPF layers[i].cpus
+→ refresh_cpus = 1
+→ test_run(refresh_layer_cpumasks) */
+__weak int init_layer_cpumasks(int layer_id)
 {
 	struct bpf_cpumask *cpumask, *cpuset;
 	struct layer_cpumask_wrapper *cpumaskw;
@@ -4748,6 +4787,15 @@ static s32 init_cpu(s32 cpu, int *nr_online_cpus,
 	return 0;
 }
 
+/* // 初始化所有 CPU
+    // 建立 all_cpumask / big_cpumask / unprotected_cpumask
+    // create_node()
+    // create_llc()
+    // init_layer()
+    // 为每个 layer 创建 cpumask 和 per-LLC DSQ
+    // 创建每个 LLC 的 high/low fallback DSQ
+    // 启动 timer
+    // 安装 PMU */
 s32 BPF_STRUCT_OPS_SLEEPABLE(layered_init)
 {
 	int i, nr_online_cpus, ret;
@@ -4866,4 +4914,6 @@ SCX_OPS_DEFINE(layered,
 	       .exit			= (void *)layered_exit,
 	       .flags			= SCX_OPS_KEEP_BUILTIN_IDLE |
 					  SCX_OPS_ENQ_LAST,
+	       /* Avoid near-immediate zero-timeout behavior on older backports. */
+	       .timeout_ms		= 30000,
 	       .name			= "layered");

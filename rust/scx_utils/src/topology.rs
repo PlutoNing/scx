@@ -249,7 +249,7 @@ pub struct Topology {
     pub all_cpus: BTreeMap<usize, Arc<Cpu>>,
 }
 
-impl Topology {
+impl Topology {/* 获取机器的topo */
     fn instantiate(span: Cpumask, mut nodes: BTreeMap<usize, Node>) -> Result<Self> {
         // Build skip indices prefixed with all_ for easy lookups. As Arc
         // objects can only be modified while there's only one reference,
@@ -316,7 +316,7 @@ impl Topology {
     pub fn new() -> Result<Topology> {
         Self::with_virt_llcs(None)
     }
-
+/* 解析完配置, 创建scheduler时在init时 初始化topo */
     pub fn with_virt_llcs(nr_cores_per_vllc: Option<(usize, usize)>) -> Result<Topology> {
         let span = cpus_online()?;
         let mut topo_ctx = TopoCtx::new();
@@ -330,7 +330,7 @@ impl Topology {
         } else {
             create_default_node(&span, &mut topo_ctx, false, nr_cores_per_vllc)?
         };
-
+/* 获取了机器cpu和numa情况 */
         Self::instantiate(span, nodes)
     }
 
@@ -1057,7 +1057,7 @@ fn create_default_node(
 
     Ok(nodes)
 }
-
+/* 获取numa布局 */
 fn create_numa_nodes(
     online_mask: &Cpumask,
     topo_ctx: &mut TopoCtx,

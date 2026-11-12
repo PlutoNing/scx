@@ -1451,67 +1451,42 @@ impl Stats {
     }
 }
 
-/* 这个结构不是任务调度热路径数据，而是用户态 CPU 资源分配器的状态。
-
-name
-
-层名称。
-用于日志、统计和调试。
-kind
-
-完整的 LayerKind 配置。
-用户态用它读取 util_range、cpus_range、membw_gb、公共配置等。
-growth_algo
-
-给 layer 增加或释放 CPU 时的拓扑顺序算法。
-与任务 placement 不同。
-core_order
-
-按 NUMA node 保存 core ID 分配顺序。
-外层索引是 node，内层是该 node 的 core 优先级。
-扩容按正向分配，缩容通常按反向释放。
-assigned_llcs
-
-每个 node 中已经完整分配给该层的 LLC。
-主要服务 StickyDynamic 等以 LLC 为单位的动态策略。
-nr_cpus
-
-当前层实际拥有的 CPU 总数。
-nr_llc_cpus
-
-每个 LLC 中，本层拥有多少 CPU。
-nr_node_cpus
-
-每个 NUMA node 中，本层拥有多少 CPU。
-cpus
-
-当前实际分配 CPU bitmap。
-最终同步到 BPF layer.cpus[]。
-allowed_cpus
-
-该层允许被分配的 CPU 范围。
-由配置中的 nodes、llcs、模板 cpuset 等限制得到。
-cpus 必须是它的子集。
-nr_pinned_cpus
-
-每个 node 中为 affinity/pinned 任务需求保留的 CPU 数。
-资源竞争时，先满足不能跨 node 移动的需求。*/
+/* 这个结构不是任务调度热路径数据，而是用户态 CPU 资源分配器的状态。*/
 #[derive(Debug)]
 struct Layer {
+    /* name层名称。
+用于日志、统计和调试。 */
     name: String,
+    /* kind完整的 LayerKind 配置。
+用户态用它读取 util_range、cpus_range、membw_gb、公共配置等。 */
     kind: LayerKind,
+    /* growth_algo给 layer 增加或释放 CPU 时的拓扑顺序算法。
+与任务 placement 不同。 */
     growth_algo: LayerGrowthAlgo,
+    /* core_order按 NUMA node 保存 core ID 分配顺序。
+外层索引是 node，内层是该 node 的 core 优先级。
+扩容按正向分配，缩容通常按反向释放。 */
     core_order: Vec<Vec<usize>>,
-
+/* assigned_llcs
+每个 node 中已经完整分配给该层的 LLC。
+主要服务 StickyDynamic 等以 LLC 为单位的动态策略。 */
     assigned_llcs: Vec<Vec<usize>>,
 
+    /* nr_cpus当前层实际拥有的 CPU 总数。 */
     nr_cpus: usize,
+    /* nr_llc_cpus每个 LLC 中，本层拥有多少 CPU。 */
     nr_llc_cpus: Vec<usize>,
+    /* nr_node_cpus每个 NUMA node 中，本层拥有多少 CPU。 */
     nr_node_cpus: Vec<usize>,
+    /* cpus当前实际分配 CPU bitmap，最终同步到 BPF layer.cpus[]。 */
     cpus: Cpumask,
+    /* allowed_cpus该层允许被分配的 CPU 范围。
+由配置中的 nodes、llcs、模板 cpuset 等限制得到。cpus 必须是它的子集。 */
     allowed_cpus: Cpumask,
 
     /// Per-node count of CPUs allocated for pinned demand.
+ /* nr_pinned_cpus每个 node 中为 affinity/pinned 任务需求保留的 CPU 数。
+资源竞争时，先满足不能跨 node 移动的需求。 */
     nr_pinned_cpus: Vec<usize>,
 }
 
@@ -2032,7 +2007,7 @@ fn xnuma_compute_rates(duty_sums: &[f64], allocs: &[usize]) -> XnumaRates {
 
     XnumaRates { rates }
 }
-
+/* 初始化内核侧的layer相关信息 */
 impl<'a> Scheduler<'a> {
     fn init_layers(
         skel: &mut OpenBpfSkel,
@@ -2047,13 +2022,13 @@ impl<'a> Scheduler<'a> {
         let mut cgroup_regex_id = 0;
         let mut cgroup_regexes = HashMap::new();
 
-        /* 遍历每一个 layer 的 spec */
+        /* 遍历每一个 layer 的 spec配置. 填充内核侧的 */
         for (spec_i, spec) in specs.iter().enumerate() {
             let layer = &mut skel.maps.bss_data.as_mut().unwrap().layers[spec_i];
-
+/* 外层的是or, 里面的几个条件是and */
             for (or_i, or) in spec.matches.iter().enumerate() {
                 for (and_i, and) in or.iter().enumerate() {
-                    let mt = &mut layer.matches[or_i].matches[and_i];
+                    let mt = &mut layer.matches[or_i].matches[and_i];/* 取出这个match */
 
                     // Rules are allowlist-based by default
                     mt.exclude.write(false);
@@ -2264,7 +2239,7 @@ case MATCH_AVG_RUNTIME:
                     member_expire_ms,
                     ..
                 } = spec.kind.common();
-
+/* 填充内核侧layer的属性 */
                 layer.slice_ns = *slice_us * 1000;
                 layer.fifo.write(*fifo);
                 layer.min_exec_ns = min_exec_us * 1000;
@@ -2311,7 +2286,7 @@ case MATCH_AVG_RUNTIME:
                     }
                 };
             }
-
+/* 填充本layer,刚刚是处理完本layer的一堆match,每个match里面是几个and条件 */
             layer.is_protected.write(match spec.kind {
                 LayerKind::Open { .. } => false,
                 LayerKind::Confined { protected, .. } | LayerKind::Grouped { protected, .. } => {
@@ -2323,7 +2298,7 @@ case MATCH_AVG_RUNTIME:
                 LayerKind::Grouped { idle_confined, .. } => idle_confined,
                 _ => false,
             });
-
+/* 填充layer的cpuset相关属性 */
             match &spec.cpuset {
                 Some(mask) => {
                     Self::update_cpumask(mask, &mut layer.cpuset);
@@ -2339,7 +2314,7 @@ case MATCH_AVG_RUNTIME:
 
             perf_set |= layer.perf > 0;
         }
-
+/* 这里是什么东西 */
         layer_iteration_order.sort_by(|i, j| layer_weights[*i].cmp(&layer_weights[*j]));
         for (idx, layer_idx) in layer_iteration_order.iter().enumerate() {
             skel.maps
@@ -2355,7 +2330,7 @@ case MATCH_AVG_RUNTIME:
 
         Ok(cgroup_regexes)
     }
-
+/* 初始化完内核侧的layers后, 初始化node。  这里是初始化什么? */
     fn init_nodes(skel: &mut OpenBpfSkel, _opts: &Opts, topo: &Topology) {
         skel.maps.rodata_data.as_mut().unwrap().nr_nodes = topo.nodes.len() as u32;
         skel.maps.rodata_data.as_mut().unwrap().nr_llcs = 0;
@@ -2739,7 +2714,7 @@ case MATCH_AVG_RUNTIME:
         } else if opts.topology.virt_llc.is_some() {
             Topology::with_args(&opts.topology)?
         } else {
-            Topology::new()?
+            Topology::new()?/* 一般在这里创建topo */
         });
 
         /*
@@ -2810,7 +2785,7 @@ case MATCH_AVG_RUNTIME:
         } else {
             layer_specs.to_vec()
         };
-
+/* 解析定义的层级, 逐个检查spec有没有使用指定的match */
         // Validate that spec node/LLC references exist in the topology.
         for spec in layer_specs.iter() {
             let mut seen = BTreeSet::new();
@@ -2853,7 +2828,7 @@ case MATCH_AVG_RUNTIME:
                 }
             }
         }
-
+/* 这里是检查spec有没有 */
         for spec in layer_specs.iter() {
             let has_numa_node_match = spec
                 .matches
@@ -2941,7 +2916,7 @@ case MATCH_AVG_RUNTIME:
         } else {
             0
         };
-
+/* 这里开始初始化内核侧变量 */
         let rodata = skel.maps.rodata_data.as_mut().unwrap();
 
         if let (Ok(ext_addr), Ok(idle_addr)) = (ext_sched_class_addr, idle_sched_class_addr) {
@@ -2995,7 +2970,7 @@ case MATCH_AVG_RUNTIME:
         for cpu in topo.all_cpus.keys() {
             rodata.all_cpus[cpu / 8] |= 1 << (cpu % 8);
         }
-
+/* 统计指定了preempt的layer? 下面几个nr**layers变量是什么含义 */
         rodata.nr_op_layers = layer_specs
             .iter()
             .filter(|spec| match &spec.kind {
@@ -3068,7 +3043,7 @@ case MATCH_AVG_RUNTIME:
             rodata.enable_hi_fb_thread_name_match = true;
         }
 
-        /* 初始化 layers */
+        /* 初始化内核侧的全部 layers */
         let cgroup_regexes = Self::init_layers(&mut skel, &layer_specs, &topo)?;
         skel.maps.rodata_data.as_mut().unwrap().nr_cgroup_regexes = cgroup_regexes.len() as u32;
         Self::init_nodes(&mut skel, opts, &topo);
@@ -3231,6 +3206,11 @@ case MATCH_AVG_RUNTIME:
         }
     }
 
+    /* 之后 BPF：
+重建 layer cpumask
+重建 layer×node cpumask
+增加 cpus_seq
+让任务发现缓存版本过期并重新读取 */
     fn update_bpf_layer_cpumask(layer: &Layer, bpf_layer: &mut types::layer) {
         trace!("[{}] Updating BPF CPUs: {}", layer.name, &layer.cpus);
         Self::update_cpumask(&layer.cpus, &mut bpf_layer.cpus);
@@ -4866,7 +4846,22 @@ struct HintLayerInfo {
     dsq_insert_below: Option<f64>,
 }
 
-/* 校验 layer 的限制 */
+/* 校验 layer 的限制
+通用配置校验verify_layer_specs() 检查：
+
+至少一个 layer。
+最多 16 个 layer。
+最后一层必须 matches: [[]]。
+非最后一层不能没有 match。
+OR/AND 数量不能超过 BPF 固定数组。
+字符串长度不能超过 ABI 数组长度。
+SystemCpuUtilBelow、DsqInsertBelow 必须在 [0,1]。
+高频匹配必须和唯一的 HintEquals 组合。
+util_range.0 < util_range.1。
+cpus_range.min <= cpus_range.max。
+hint 不能冲突。
+同时生成：hint 值 → layer_id + 动态阈值
+后面写入 hint_to_layer_id_map。 */
 fn verify_layer_specs(specs: &[LayerSpec]) -> Result<HashMap<u64, HintLayerInfo>> {
     let mut hint_to_layer_map = HashMap::<u64, (usize, String, Option<f64>, Option<f64>)>::new();
 
@@ -5102,6 +5097,21 @@ fn find_cpumask(cgroup: &str) -> Cpumask {
     Cpumask::from_cpulist(&description).unwrap()
 }
 
+/* 模板配置如何展开
+template 只支持：CgroupSuffix，CgroupRegex
+启动时扫描 /sys/fs/cgroup，对每个匹配的 cgroup：
+
+clone 原 LayerSpec
+读取其 cpuset.cpus.effective
+保存到内部 spec.cpuset
+给每个 OR 分支追加一个 CgroupSuffix
+在 layer 名字后追加 cgroup 后缀
+将生成层加入最终配置
+=========================================
+模板里的 Regex 不会进入 BPF 做正则匹配，而是在用户态展开成具体的 suffix 匹配。
+如果模板没有匹配到任何 cgroup，则保留原始 layer，不生成 cpuset。
+另外，普通的 CgroupRegex 匹配不是模板展开。它会在运行时启动用户态 inotify watcher，把：
+cgroup inode ID → regex 命中位图，写入 BPF cgroup_match_bitmap map。 */
 fn expand_template(rule: &LayerMatch) -> Result<Vec<(LayerMatch, Cpumask)>> {
     match rule {
         LayerMatch::CgroupSuffix(suffix) => Ok(traverse_sysfs(Path::new("/sys/fs/cgroup"))?
@@ -5345,6 +5355,28 @@ fn main(opts: Opts) -> Result<()> {
         false => LayerConfig { specs: vec![] },
     };
 
+/*
+命令行参数
+  → Opts.specs
+  → LayerSpec::parse()
+  → Serde JSON 反序列化
+  → template 展开
+  → 默认值补齐
+  → verify_layer_specs()
+  → Scheduler::init()
+      → 探测 CPU/NUMA/LLC 拓扑
+      → 打开 BPF skeleton
+      → 写 rodata
+      → 把 LayerSpec 转成 BPF layers[]
+      → load BPF
+      → 初始化 BPF maps
+      → attach struct_ops
+          → BPF layered_init()
+              → 建 node/LLC/layer cpumask
+              → 创建 DSQ
+  → Scheduler::run()
+      → 周期性计算并更新 layer CPU mask
+ */
     for (idx, input) in opts.specs.iter().enumerate() {
         let specs = LayerSpec::parse(input)
             .context(format!("Failed to parse specs[{}] ({:?})", idx, input))?;
@@ -5385,7 +5417,10 @@ fn main(opts: Opts) -> Result<()> {
             }
         }
     }
-
+/* 刚刚是从文件解析出json对象 */
+/* 解析后会补哪些默认值
+Serde 首先给带 #[serde(default)] 的字段填 0、false、空数组或类型默认值。
+之后 main() 再做业务默认值补齐 */
     for spec in layer_config.specs.iter_mut() {
         let common = spec.kind.common_mut();
 
@@ -5435,22 +5470,14 @@ fn main(opts: Opts) -> Result<()> {
 scx_layered 真正使用哪个事件
 当前代码只在配置了 membw_gb 时启用 PMU 带宽跟踪
 Zen 5 对应：
-
-
 EventCode = 0x44
 UMask     = 0x48
 perf raw config = 0x4844
 它统计来自 DRAM/MMIO 的 cache-line fill，调度器把每次事件近似看作 64 字节：
-
-
-main.bpf.c
-Ln 2250–2260
-
 if (scx_pmu_read(p, membw_event, &bytes, true))
     bytes = 0;
 bytes *= 64;
 完整链路是：
-
 根据 CPU 型号选择正确的 PMU 事件。
 为每个 CPU 创建 perf_event_open() 计数器。
 在 sched_switch 时记录任务运行期间的计数增量。
@@ -5476,6 +5503,7 @@ let target = membw_target.clamp(cpus_range.0, target);
     }
 
     debug!("specs={}", serde_json::to_string_pretty(&layer_config)?);
+    /* 进行配置校验 */
     let hint_to_layer_map = verify_layer_specs(&layer_config.specs)?;
 
     let mut open_object = MaybeUninit::uninit();

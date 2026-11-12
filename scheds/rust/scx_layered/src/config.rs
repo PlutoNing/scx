@@ -14,6 +14,28 @@ use crate::LayerGrowthAlgo;
 
 use scx_utils::Cpumask;
 
+/* #[serde(transparent)] 意味着 JSON 是：
+[
+  {
+    "name": "latency",
+    "matches": [[{"NiceBelow": 0}]],
+    "kind": {
+      "Open": {
+        "slice_us": 1000
+      }
+    }
+  },
+  {
+    "name": "default",
+    "matches": [[]],
+    "kind": {
+      "Grouped": {
+        "util_range": [0.4, 0.8]
+      }
+    }
+  }
+]
+ */
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LayerConfig {
@@ -28,20 +50,29 @@ matches 内层数组      → Vec<LayerMatch>
 kind.Confined         → LayerKind::Confined
 kind.Grouped          → LayerKind::Grouped
 placement             → LayerPlacement
+======================================================
  */
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LayerSpec {
+    /*层名，最终写入 BPF layer.name。  */
     pub name: String,
+    /* cpuset：不是用户 JSON 字段，由 template 展开时内部生成。 */
     #[serde(skip)]
     pub cpuset: Option<Cpumask>,
     pub comment: Option<String>,
+    /* template：启动时根据 cgroup 展开多个 layer。 */
     pub template: Option<LayerMatch>,
+    /* matches：任务归层规则。 */
     pub matches: Vec<Vec<LayerMatch>>,
+    /* kind：Confined、Grouped、Open。 */
     pub kind: LayerKind,
 }
 
 impl LayerSpec {
+    /* 可以传多个配置参数：scx_layered f:/etc/scx/base.json f:/etc/scx/extra.json
+    多个输入不是覆盖，而是按照参数顺序追加到同一个 LayerConfig.specs。 */
     pub fn parse(input: &str) -> Result<Vec<Self>> {
+        /* 文件配置必须有 f: 或 file: 前缀 */
         let config: LayerConfig = if input.starts_with("f:") || input.starts_with("file:") {
             let mut f = fs::OpenOptions::new()
                 .read(true)
@@ -52,6 +83,7 @@ impl LayerSpec {
         } else {
             serde_json::from_str(input)?
         };
+        /* 这里是直接从json反序列化为json对象吗，还是说这个类实现了from str接口，在哪？ */
         Ok(config.specs)
     }
 
@@ -80,19 +112,44 @@ pub enum LayerPlacement {
     Floating,
 }
 
+/* matches 的识别方式
+类型是：Vec<Vec<LayerMatch>>
+语义：
+外层 Vec：OR
+内层 Vec：AND
+配置数组顺序：匹配优先级
+例如："matches": [
+  [
+    {"CgroupPrefix": "system.slice/"},
+    {"NiceBelow": 0}
+  ],
+  [
+    {"CommPrefix": "critical"}
+  ]
+]
+表示：(cgroup 前缀匹配 AND nice < 0)
+OR
+(comm 前缀匹配 critical)
+任务会按照 layer 数组顺序，从 layer 0 开始匹配，进入第一个成功的 layer。
+ */
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum LayerMatch {
+    /*  支持的匹配类型
+主要分为cgroup：CgroupPrefix、CgroupSuffix、CgroupContains、CgroupRegex */
     CgroupPrefix(String),
     CgroupSuffix(String),
     CgroupContains(String),
     CgroupRegex(String),
+    /* 任务名：CommPrefix、PcommPrefix 及 Exclude 版本 */
     CommPrefix(String),
     CommPrefixExclude(String),
     PcommPrefix(String),
     PcommPrefixExclude(String),
+    /* nice：NiceAbove、NiceBelow、NiceEquals */
     NiceAbove(i32),
     NiceBelow(i32),
     NiceEquals(i32),
+    /* 身份：UID、GID、PID、PPID、TGID、PID namespace */
     UIDEquals(u32),
     GIDEquals(u32),
     PIDEquals(u32),
@@ -101,15 +158,20 @@ pub enum LayerMatch {
     NSPIDEquals(u64, u32),
     NSEquals(u32),
     CmdJoin(String),
+    /* 任务属性：IsGroupLeader、IsKthread */
     IsGroupLeader(bool),
     IsKthread(bool),
+    /* GPU：UsedGpuTid、UsedGpuPid */
     UsedGpuTid(bool),
     UsedGpuPid(bool),
-/*  */
+/* 运行特征：AvgRuntime */
     AvgRuntime(u64, u64),
+    /* 用户 hint：HintEquals */
     HintEquals(u64),
+    /* 动态状态：SystemCpuUtilBelow、DsqInsertBelow */
     SystemCpuUtilBelow(f64),
     DsqInsertBelow(f64),
+    /* UMA affinity：NumaNode */
     NumaNode(u32),
 }
 
@@ -182,8 +244,7 @@ fn default_xnuma_threshold_delta() -> (f64, f64) {
 pub enum LayerKind {
     /* 
   Confined
-用户态给它分配一组 CPU。
-任务原则上只能在本层 CPU 上运行。
+用户态给它分配一组 CPU，任务原则上只能在本层 CPU 上运行。
 有 util_range，所以用户态会根据利用率扩缩 CPU。
 可以用 cpus_range 限制 CPU 数上下界。
 适合需要较强局部性和资源限制的任务。
@@ -249,7 +310,8 @@ idle_confined=true 时，未饱和前表现得更像 Confined。 */
 不要求独占自己的固定 CPU。
 用户态把 Confined/Grouped 没有使用的剩余 CPU 给 Open 层。
 如果剩余 CPU 不够，也可以在允许条件下使用其他 CPU。
-不参与 calc_target_nr_cpus() 的普通动态 target 计算。 */
+不参与 calc_target_nr_cpus() 的普通动态 target 计算。
+所以 Open 可以理解为接收 Confined/Grouped 没占用的资源。 */
     Open {
         #[serde(flatten)]
         common: LayerCommon,
@@ -257,6 +319,7 @@ idle_confined=true 时，未饱和前表现得更像 Confined。 */
 }
 
 impl LayerKind {
+    /* 三者映射到 */
     pub fn as_bpf_enum(&self) -> i32 {
         match self {
             LayerKind::Confined { .. } => bpf_intf::layer_kind_LAYER_KIND_CONFINED as i32,

@@ -123,7 +123,6 @@ Open 适合：
 CPU 数量限制在 1～8。
 
 适合：
-
 后台任务、离线任务；
 希望压缩到少量 CPU 的任务；
 避免任务在整机迁移、污染 LLC；
@@ -307,6 +306,8 @@ struct refresh_node_ctx_arg {
 	u32			nr_llcs;
 };
 
+/* Rust 枚举定义在 src/config.rs:84-114，
+对应的 BPF enum layer_match_kind 和 struct layer_match 在 src/bpf/intf.h enum layer_match_kind*/
 enum layer_match_kind {
 	MATCH_CGROUP_PREFIX,
 	MATCH_COMM_PREFIX,
